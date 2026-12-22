@@ -252,8 +252,9 @@ firing on external kill. The library ships
 `actor.start_resource_owner/3` for this case: it spawns a tiny
 observer process that opens the resource, monitors a lifetime PID
 (typically the actor), and runs `close(resource)` when the lifetime
-PID dies for any reason. The observer is unlinked from your caller,
-so a `close` that raises does not propagate out.
+PID dies for any reason. If `open` raises, the caller goes down with it.
+After that the observer is unlinked, so a `close` that raises does not
+propagate out.
 
 ```gleam
 import distribute
