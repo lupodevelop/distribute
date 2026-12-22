@@ -295,7 +295,9 @@ is_cookie_char(C) ->
 %%
 %% Uses binary_to_term with [safe] to prevent atom table attacks.
 %% Validates that the result is a {subject, Pid, Tag} tuple.
-%% Only the standard Subject layout is accepted.
+%% Only the standard Subject layout is accepted, and it must span the
+%% whole binary. Compressed terms (131, 80) are refused before decoding:
+%% `encode_subject/1` never emits them, and they expand past the payload cap.
 %%
 %% The narrowed `catch error:badarg` clause matches what
 %% `erlang:binary_to_term/2` is documented to raise on malformed or
@@ -307,11 +309,13 @@ is_cookie_char(C) ->
 %% and break Gleam's "no silent runtime exceptions" promise at the
 %% FFI boundary.
 -spec decode_subject_safe(binary()) -> {ok, tuple()} | {error, nil}.
+decode_subject_safe(<<131, 80, _/binary>>) ->
+    {error, nil};
 decode_subject_safe(Bin) ->
     try
-        Term = erlang:binary_to_term(Bin, [safe]),
-        case Term of
-            {subject, Pid, _Tag} when is_pid(Pid) -> {ok, Term};
+        case erlang:binary_to_term(Bin, [safe, used]) of
+            {{subject, Pid, _Tag} = Subject, Used}
+                when is_pid(Pid), Used =:= byte_size(Bin) -> {ok, Subject};
             _ -> {error, nil}
         end
     catch
