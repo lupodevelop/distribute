@@ -20,6 +20,7 @@
     peer_call_register_global/2,
     peer_call_whereis_global/2,
     connect_peers/2,
+    partition_with_frozen_peer/3,
     sync_global/1
 ]).
 
@@ -243,6 +244,17 @@ await_healed({PeerA, A} = SideA, {PeerB, B} = SideB, Name, Deadline) ->
     case Healed orelse erlang:monotonic_time(millisecond) >= Deadline of
         true -> {ViewA =:= ViewB andalso ViewA =/= undefined, AliveA, AliveB};
         false -> timer:sleep(50), await_healed(SideA, SideB, Name, Deadline)
+    end.
+
+%% Suspend the OS process of one connected peer and partition both. The
+%% frozen peer is listed first, so it must not delay or hide the live one.
+%% Returns whether only the live peer is reachable, and the elapsed ms.
+partition_with_frozen_peer(#{peer := Peer, node := Frozen}, #{node := Live}, TimeoutMs) ->
+    OsPid = peer:call(Peer, os, getpid, []),
+    "" = os:cmd("kill -STOP " ++ OsPid),
+    try timer:tc(cluster_ffi, partition_reachable, [[Frozen, Live], TimeoutMs], millisecond) of
+        {ElapsedMs, Result} -> {Result =:= {[Live], [Frozen]}, ElapsedMs}
+    after os:cmd("kill -CONT " ++ OsPid)
     end.
 
 registration_contender(Parent, Ref, Name) ->

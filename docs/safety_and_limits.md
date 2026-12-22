@@ -48,16 +48,12 @@ In addition to payload and atom budget, you can tune these limits from
   proxy DOWN in `call_isolated` timeout teardown.
 - `resource_owner_poll_ms` (default `5_000`): fallback liveness poll for
   `start_resource_owner` when DOWN delivery is delayed.
-- `health_proxy_shutdown_grace_ms` (default `1_000`): wait window for
-  proxy DOWN in `cluster.health` timeout teardown.
+- `health_proxy_shutdown_grace_ms` (default `1_000`): no longer used, kept
+  so that existing configurations still compile.
 
 These are intentionally advanced knobs: raise them only with production
 evidence and load tests. Lower values reduce tail latency in timeout paths;
 higher values reduce late-send races under heavy NIF-bound workloads.
-
-`cluster.health` also applies graceful-first teardown to in-flight ping
-workers on deadline (`exit(..., shutdown)`), escalating to brutal kill only
-for workers still alive after the graceful signal.
 
 ## Error Hierarchy
 

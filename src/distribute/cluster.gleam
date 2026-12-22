@@ -1,9 +1,7 @@
 /// Cluster management: start a distributed node, connect to others,
 /// check health.
 import distribute/cluster_monitor
-import distribute/config
 import distribute/telemetry
-import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/otp/actor
@@ -101,12 +99,6 @@ fn ping_ffi(node: String) -> Bool
 
 @external(erlang, "cluster_ffi", "is_alive")
 fn is_alive_ffi() -> Bool
-
-@external(erlang, "distribute_ffi_utils", "monotonic_ms")
-fn monotonic_ms() -> Int
-
-@external(erlang, "distribute_ffi_utils", "exit_shutdown")
-fn exit_shutdown(pid: process.Pid) -> Bool
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -284,22 +276,14 @@ pub type ClusterHealth {
   )
 }
 
-/// Perform a cluster health check, pinging each known node **in parallel**.
+/// Check which connected nodes answer a remote call, all in parallel.
 ///
 /// See also: `has_peers/0` (boolean topology shortcut), `is_healthy/0`
-/// (compatibility alias), `is_distributed/0`,
-/// `ping/1` (single node).
+/// (compatibility alias), `is_distributed/0`, `ping/1` (single node).
 ///
-/// `net_adm:ping/1` is a synchronous network call with an implicit BEAM
-/// distribution timeout of several seconds. Pinging N nodes sequentially
-/// would block the caller for up to N * timeout_per_ping (e.g. 50 nodes
-/// during a partition = ~6 minutes). We fan out with bounded parallelism
-/// and collect results with a single 8 s deadline. Worst-case wall clock
-/// is still bounded by the deadline, not by cluster size.
-///
-/// Output ordering is deterministic: `reachable_nodes` and
-/// `unreachable_nodes` are projected in the same order as
-/// `connected_nodes`, regardless of worker reply timing.
+/// Takes at most 8 seconds whatever the cluster size: a node that has not
+/// answered by then is reported as unreachable. `reachable_nodes` and
+/// `unreachable_nodes` keep the order of `connected_nodes`.
 pub fn health() -> ClusterHealth {
   let self = self_node()
   let is_dist = is_distributed()
@@ -315,7 +299,8 @@ pub fn health() -> ClusterHealth {
       )
     True -> {
       let connected = nodes()
-      let #(reachable, unreachable) = parallel_partition_reachable(connected)
+      let #(reachable, unreachable) =
+        partition_reachable(connected, health_deadline_ms)
       ClusterHealth(
         self_node: self,
         is_distributed: True,
@@ -328,366 +313,13 @@ pub fn health() -> ClusterHealth {
   }
 }
 
-/// Hard deadline for `health()` collecting parallel-ping results.
-const health_collect_deadline_ms: Int = 8000
+const health_deadline_ms: Int = 8000
 
-/// Upper bound for in-flight health ping workers per call.
-const health_max_parallel_pings: Int = 32
-
-/// Small caller-side grace window beyond `health_collect_deadline_ms` to
-/// absorb the proxy hop and mailbox scheduling jitter. This is not part of
-/// the semantic deadline for ping collection itself. It only covers the
-/// final result handoff from proxy to caller.
-const health_proxy_settle_buffer_ms: Int = 500
-
-fn health_proxy_shutdown_grace_ms() -> Int {
-  config.get().health_proxy_shutdown_grace_ms
-}
-
-/// Effective worker cap used by `health`.
+/// Split connected nodes into those that answer within `timeout_ms` and
+/// those that do not, preserving order.
+@external(erlang, "cluster_ffi", "partition_reachable")
 @internal
-pub fn health_parallelism_cap(connected_count: Int) -> Int {
-  case connected_count <= 0 {
-    True -> 0
-    False ->
-      case connected_count < health_max_parallel_pings {
-        True -> connected_count
-        False -> health_max_parallel_pings
-      }
-  }
-}
-
-/// Spawn up to `health_parallelism_cap/1` ping workers, collect their
-/// results into reachable and unreachable buckets. Bounded by an
-/// *absolute* monotonic deadline (`health_collect_deadline_ms` from
-/// `monotonic_ms()` at fan-out time): any node whose ping has not
-/// returned by that instant is filed as unreachable. Total wall-clock
-/// cost is therefore O(1) in cluster size, regardless of how many slow
-/// pings stack up.
-///
-/// The collector and the per-node ping workers run inside a **proxy
-/// process** spawned just for this call. The caller waits only on a
-/// one-shot result Subject owned by itself. When the proxy exits (after
-/// the deadline or when all workers have replied), its mailbox dies
-/// with it. Any slow worker whose `net_adm:ping` returns *after* the
-/// deadline sends its report to the now-dead proxy Pid, which the BEAM
-/// drops at zero cost.
-///
-/// Without the proxy, the slow worker's late report would land in the
-/// caller's mailbox tagged with the orphan collector Subject, paying
-/// the selective-receive penalty for every subsequent message. A
-/// long-running cluster manager polling `health()` during a partition
-/// would then leak orphan reports indefinitely.
-///
-/// Earlier drafts also passed `deadline_ms` unchanged to every
-/// recursive `process.receive`, turning the bound into "deadline PER
-/// MESSAGE" and stacking back into O(N) latency. We now compute the
-/// remaining budget from the absolute deadline on each iteration.
-/// Internal sum type for the unified select on
-/// `parallel_partition_reachable` routes the proxy's normal reply
-/// and the proxy's `DOWN` (if it crashed before answering) through one
-/// `selector_receive` call.
-type ProxyResult {
-  PartitionReady(#(List(String), List(String)))
-  ProxyExited
-}
-
-fn parallel_partition_reachable(
-  connected: List(String),
-) -> #(List(String), List(String)) {
-  let result_subject: process.Subject(#(List(String), List(String))) =
-    process.new_subject()
-  let proxy_pid =
-    process.spawn_unlinked(fn() {
-      let collector = process.new_subject()
-      let max_parallel = health_parallelism_cap(list.length(connected))
-      let #(queued, workers) =
-        seed_ping_workers(collector, connected, [], max_parallel)
-      let deadline = monotonic_ms() + health_collect_deadline_ms
-      // Pass `connected` as the initial pending set. Whenever a reply
-      // arrives we drop that node from `pending`; whenever the deadline
-      // fires we file every still-pending node as unreachable. This
-      // preserves the invariant `reachable ∪ unreachable = connected`
-      // even on partial timeouts, where the previous design silently
-      // dropped pending nodes from the result.
-      let pending =
-        list.fold(connected, dict.new(), fn(acc, node) {
-          dict.insert(acc, node, Nil)
-        })
-      let partition =
-        collect_pings(collector, queued, pending, workers, [], [], deadline)
-      process.send(result_subject, partition)
-      // Proxy exits here. Its `collector` mailbox is reaped, so any
-      // ping worker whose `net_adm:ping` returns after the deadline
-      // sends to a dead Pid. A silent BEAM no-op.
-    })
-
-  // Monitor the proxy and select on result OR DOWN in one selector.
-  // Two reasons:
-  //   1. If the proxy crashes before sending, we surface the failure
-  //      cleanly instead of waiting the full 8.5 s.
-  //   2. On caller-side timeout we need to *synchronously wait* for
-  //      the proxy to actually be dead before draining the result
-  //      Subject. `process.kill` is asynchronous, the proxy can
-  //      still complete one more reduction (typically the
-  //      `process.send` we are racing against) before the kill signal
-  //      is processed. Without the post-kill DOWN wait, an orphan
-  //      tuple could land in the caller's mailbox after our drain,
-  //      reintroducing the very leak the proxy was meant to prevent.
-  let proxy_mon = process.monitor(proxy_pid)
-  let selector =
-    process.new_selector()
-    |> process.select_map(result_subject, PartitionReady)
-    |> process.select_specific_monitor(proxy_mon, fn(_) { ProxyExited })
-  case
-    process.selector_receive(
-      selector,
-      health_collect_deadline_ms + health_proxy_settle_buffer_ms,
-    )
-  {
-    Ok(PartitionReady(partition)) -> {
-      // Discard the DOWN message that arrives when the proxy exits
-      // normally after sending. `demonitor_process` flushes it from
-      // the caller's mailbox.
-      process.demonitor_process(proxy_mon)
-      let #(raw_reachable, _raw_unreachable) = partition
-      stable_partition(connected, raw_reachable)
-    }
-    Ok(ProxyExited) ->
-      // Proxy crashed before sending a partition; treat every node
-      // as unreachable so the partition stays total.
-      #([], connected)
-    Error(Nil) -> {
-      // Caller-side timeout. Kill the proxy and wait for its DOWN
-      // signal before touching the result Subject. Only then is
-      // the proxy guaranteed to have stopped scheduling, so any
-      // in-flight `process.send` is either already in our mailbox
-      // (catchable) or never sent at all (because the kill arrived
-      // first).
-      //
-      // If the DOWN does not arrive within the grace window
-      // (NIF-bound proxy, scheduler stall, etc.) we fall back to an
-      // explicit `demonitor_process` so a late DOWN cannot land in
-      // the caller's mailbox after this function returns. Same
-      // teardown pattern as `global.call_isolated`. Without it the
-      // mailbox-pollution leak the proxy was meant to fix would
-      // re-open at the very edge case the proxy was supposed to
-      // cover.
-      //
-      // Accepted residual risk (same as `call_isolated`): a NIF-bound
-      // proxy that yields after the demonitor fallback, mid-
-      // `process.send`, can leave one orphan partition tuple in the
-      // caller's mailbox. Microsecond window, scheduler-dependent.
-      // The fundamental fix waits on `erlang:alias/0`-aware Subjects
-      // upstream; impact is bounded to one tuple per affected call.
-      process.kill(proxy_pid)
-      let down_selector =
-        process.new_selector()
-        |> process.select_specific_monitor(proxy_mon, fn(_) { Nil })
-      case
-        process.selector_receive(
-          down_selector,
-          health_proxy_shutdown_grace_ms(),
-        )
-      {
-        Ok(Nil) -> Nil
-        Error(Nil) -> process.demonitor_process(proxy_mon)
-      }
-      drain_proxy_reply(result_subject)
-      #([], connected)
-    }
-  }
-}
-
-/// Consume a late partition tuple raced past our caller-side timeout.
-fn drain_proxy_reply(
-  result_subject: process.Subject(#(List(String), List(String))),
-) -> Nil {
-  let drain =
-    process.new_selector()
-    |> process.select_map(result_subject, fn(_) { Nil })
-  let _ = process.selector_receive(drain, 0)
-  Nil
-}
-
-/// Canonicalise health partitions to the order of `connected`.
-///
-/// Ping workers reply out-of-order by design; timeout fallback paths may also
-/// carry pending nodes from map keys whose ordering is implementation-defined.
-/// Projecting over `connected` gives deterministic output while preserving the
-/// total-partition invariant (`reachable ∪ unreachable = connected`).
-@internal
-pub fn stable_partition(
-  connected: List(String),
-  reachable_candidates: List(String),
-) -> #(List(String), List(String)) {
-  let reachable_set =
-    list.fold(reachable_candidates, dict.new(), fn(acc, node) {
-      dict.insert(acc, node, Nil)
-    })
-
-  let #(reachable_rev, unreachable_rev) =
-    list.fold(connected, #([], []), fn(acc, node) {
-      let #(reachable, unreachable) = acc
-      case dict.has_key(reachable_set, node) {
-        True -> #([node, ..reachable], unreachable)
-        False -> #(reachable, [node, ..unreachable])
-      }
-    })
-
-  #(list.reverse(reachable_rev), list.reverse(unreachable_rev))
-}
-
-fn collect_pings(
-  collector: Subject(#(String, Bool)),
-  queued: List(String),
-  pending: dict.Dict(String, Nil),
-  workers: List(#(String, process.Pid)),
-  reachable: List(String),
-  unreachable: List(String),
-  deadline: Int,
-) -> #(List(String), List(String)) {
-  case dict.is_empty(pending) {
-    True -> #(reachable, unreachable)
-    False -> {
-      let now = monotonic_ms()
-      let timeout_ms = case deadline > now {
-        True -> deadline - now
-        False -> 0
-      }
-      case process.receive(collector, timeout_ms) {
-        Ok(#(node, True)) ->
-          case dict.has_key(pending, node) {
-            True -> {
-              let next_pending = dict.delete(pending, node)
-              let next_workers = drop_ping_worker(workers, node)
-              let #(next_queued, next_workers) =
-                maybe_spawn_next_worker(collector, queued, next_workers)
-              collect_pings(
-                collector,
-                next_queued,
-                next_pending,
-                next_workers,
-                [node, ..reachable],
-                unreachable,
-                deadline,
-              )
-            }
-            False ->
-              collect_pings(
-                collector,
-                queued,
-                pending,
-                workers,
-                reachable,
-                unreachable,
-                deadline,
-              )
-          }
-        Ok(#(node, False)) ->
-          case dict.has_key(pending, node) {
-            True -> {
-              let next_pending = dict.delete(pending, node)
-              let next_workers = drop_ping_worker(workers, node)
-              let #(next_queued, next_workers) =
-                maybe_spawn_next_worker(collector, queued, next_workers)
-              collect_pings(
-                collector,
-                next_queued,
-                next_pending,
-                next_workers,
-                reachable,
-                [node, ..unreachable],
-                deadline,
-              )
-            }
-            False ->
-              collect_pings(
-                collector,
-                queued,
-                pending,
-                workers,
-                reachable,
-                unreachable,
-                deadline,
-              )
-          }
-        // Deadline expired with workers still in flight. Every
-        // node we have NOT yet heard from is filed as unreachable
-        // so the partition stays total: a stalled ping is
-        // operationally indistinguishable from "down", and the
-        // caller's invariant `reachable ∪ unreachable = connected`
-        // must hold even on partial timeouts.
-        Error(Nil) -> {
-          terminate_ping_workers(workers)
-          #(reachable, list.append(unreachable, dict.keys(pending)))
-        }
-      }
-    }
-  }
-}
-
-fn seed_ping_workers(
-  collector: Subject(#(String, Bool)),
-  queue: List(String),
-  workers: List(#(String, process.Pid)),
-  slots_left: Int,
-) -> #(List(String), List(#(String, process.Pid))) {
-  case slots_left <= 0 {
-    True -> #(queue, workers)
-    False ->
-      case queue {
-        [] -> #(queue, workers)
-        [node, ..rest] -> {
-          let pid =
-            process.spawn_unlinked(fn() {
-              process.send(collector, #(node, ping_ffi(node)))
-            })
-          seed_ping_workers(
-            collector,
-            rest,
-            [#(node, pid), ..workers],
-            slots_left - 1,
-          )
-        }
-      }
-  }
-}
-
-fn maybe_spawn_next_worker(
-  collector: Subject(#(String, Bool)),
-  queue: List(String),
-  workers: List(#(String, process.Pid)),
-) -> #(List(String), List(#(String, process.Pid))) {
-  case queue {
-    [] -> #(queue, workers)
-    [node, ..rest] -> {
-      let pid =
-        process.spawn_unlinked(fn() {
-          process.send(collector, #(node, ping_ffi(node)))
-        })
-      #(rest, [#(node, pid), ..workers])
-    }
-  }
-}
-
-fn drop_ping_worker(
-  workers: List(#(String, process.Pid)),
-  node: String,
-) -> List(#(String, process.Pid)) {
-  list.filter(workers, fn(entry) {
-    let #(worker_node, _pid) = entry
-    worker_node != node
-  })
-}
-
-fn terminate_ping_workers(workers: List(#(String, process.Pid))) -> Nil {
-  list.each(workers, fn(entry) {
-    let #(_node, pid) = entry
-    let _ = exit_shutdown(pid)
-    case process.is_alive(pid) {
-      True -> process.kill(pid)
-      False -> Nil
-    }
-  })
-}
+pub fn partition_reachable(
+  nodes: List(String),
+  timeout_ms: Int,
+) -> #(List(String), List(String))

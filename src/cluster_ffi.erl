@@ -1,6 +1,7 @@
 -module(cluster_ffi).
 -export([start_node/2, connect/1, nodes/0, self_node/0, ping/1,
-         monitor_nodes/1, decode_node_event/1, is_alive/0]).
+         monitor_nodes/1, decode_node_event/1, is_alive/0,
+         partition_reachable/2]).
 
 -import(distribute_ffi_utils, [to_node_atom_safe/1, to_cookie_atom_safe/1]).
 
@@ -146,6 +147,14 @@ ping(Node) ->
         {error, _} ->
             false
     end.
+
+%% Call every node in parallel under one shared deadline. `erpc' discards late
+%% replies, so nothing reaches the caller's mailbox afterwards.
+partition_reachable(Names, TimeoutMs) ->
+    Nodes = [binary_to_existing_atom(Name, utf8) || Name <- Names],
+    Results = lists:zip(Names, erpc:multicall(Nodes, erlang, node, [], TimeoutMs)),
+    {Up, Down} = lists:partition(fun({_, {Class, _}}) -> Class =:= ok end, Results),
+    {[Name || {Name, _} <- Up], [Name || {Name, _} <- Down]}.
 
 %% ---------------------------------------------------------------------------
 %% Private helpers
