@@ -11,7 +11,7 @@
 //// `exit(loser, kill)` to one of the two PIDs, picked by a
 //// resolver function.
 ////
-//// The default resolver (`:global.random_notify_name/3`) is a coin
+//// The default resolver (`:global.random_exit_name/3`) is a coin
 //// flip. For workloads where the choice matters. A leader that
 //// must always sit on a specific node, a router whose state lives
 //// on a particular shard, a singleton whose oldest instance is
@@ -154,15 +154,12 @@ pub fn highest_pid_wins() -> Resolver {
   }
 }
 
-/// Always keep the PID running on the local node, if either does.
-/// Falls back to `lowest_pid_wins` when neither (or both) PID is
-/// Local. The resolver runs on the global_name_server worker,
-/// which is co-located with one of the two PIDs only if that
-/// side is the lock-holder.
+/// Keep the PID on the node where the resolver runs, falling back to
+/// `lowest_pid_wins` when neither (or both) PID is local.
 ///
-/// Useful in deployments where one node is the canonical "primary"
-/// and remote duplicates from a partition heal should always
-/// defer.
+/// `:global` chooses that node, not you: it is the contender whose
+/// node name sorts first, whichever side reconnects. To make a given
+/// node win, use `node_priority`.
 pub fn keep_local() -> Resolver {
   fn(name, pid1, pid2) {
     let p1_local = pid_node_is_local(pid1)

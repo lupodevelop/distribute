@@ -40,7 +40,10 @@ In addition to payload and atom budget, you can tune these limits from
 
 - `max_decoded_list_elements` (default `10_000`): caps list frame size in
   decoders to mitigate CPU/heap amplification from tiny payloads with huge
-  declared counts.
+  declared counts. The cap applies to each list, not to the whole message:
+  with elements that take no bytes, such as `list(list(nil()))`, a few
+  kilobytes can still decode into hundreds of megabytes. Do not expose such
+  codecs to untrusted peers.
 - `isolated_proxy_shutdown_grace_ms` (default `5_000`): wait window for
   proxy DOWN in `call_isolated` timeout teardown.
 - `resource_owner_poll_ms` (default `5_000`): fallback liveness poll for
@@ -243,7 +246,7 @@ more general "tie cleanup to any PID" pattern.
   to the other PID. The kill is by design uncatchable; the
   resolver decision is what callers can shape.
 
-  Default behaviour: `:global.random_notify_name/3` is a coin
+  Default behaviour: `:global.random_exit_name/3` is a coin
   flip. For workloads where the choice matters (a leader pinned
   to a specific node, a router whose state lives on a primary, a
   singleton whose oldest instance is authoritative) coin-flip
@@ -256,8 +259,9 @@ more general "tie cleanup to any PID" pattern.
 
   - `conflict.lowest_pid_wins()` / `highest_pid_wins()`; stable
     tiebreakers when no domain policy fits.
-  - `conflict.keep_local()`; always prefer the PID running on
-    the resolver's node.
+  - `conflict.keep_local()`; keeps the PID on the node where `:global`
+    runs the resolver, which is the one whose name sorts first. Use
+    `node_priority` to make a given node win.
   - `conflict.node_priority(["primary@host", "secondary@host"])`
     defines a static hierarchy: PIDs on listed nodes beat PIDs on
     unlisted nodes; ties within the list use lowest-PID.

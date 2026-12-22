@@ -15,7 +15,8 @@ Typed distributed messaging for Gleam on the BEAM.
 primitives. It puts binary codecs in front of `:global` and `Subject` so
 the compiler catches protocol mismatches before messages leave the
 process. Payload size and dead-target detection are enforced at every
-I/O boundary, so a misbehaving peer cannot OOM your node or hang it.
+I/O boundary, so an oversized message or a dead peer surfaces as a typed
+error.
 
 ## Install
 
