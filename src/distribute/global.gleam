@@ -11,6 +11,7 @@ import gleam/bit_array
 import gleam/dynamic
 import gleam/erlang/process
 import gleam/int
+import gleam/result
 
 // ---------------------------------------------------------------------------
 // Subject construction. Single point of coupling with gleam_erlang internals
@@ -245,33 +246,73 @@ pub fn receive(
 ) -> Result(msg, codec.DecodeError) {
   case process.receive(global.subject, clamp_timeout(timeout_ms)) {
     Error(Nil) -> Error(codec.DecodeTimeout)
-    Ok(binary) -> {
-      let cap = config.get().max_payload_size_bytes
-      let size = bit_array.byte_size(binary)
-      case size > cap {
-        True -> {
-          telemetry.emit(telemetry.PayloadRejected(
-            size,
-            cap,
-            telemetry.PayloadOnReceive,
-          ))
-          Error(codec.PayloadTooLarge(size))
-        }
-        False ->
-          case codec.decode(global.decoder, binary) {
-            Ok(value) -> Ok(value)
-            Error(e) -> {
-              telemetry.emit(telemetry.DecodeFailed(
-                codec.decode_error_to_string(e),
-                telemetry.DecodeOnReceive,
-              ))
-              Error(e)
-            }
-          }
-      }
-    }
+    Ok(binary) ->
+      decode_checked(
+        binary,
+        global.decoder,
+        telemetry.PayloadOnReceive,
+        telemetry.DecodeOnReceive,
+      )
   }
 }
+
+/// Validate and decode a payload read from a mailbox, emitting telemetry
+/// on rejection. The decoder never sees a non-binary or oversized payload.
+@internal
+pub fn decode_checked(
+  payload: BitArray,
+  decoder: codec.Decoder(a),
+  payload_origin: telemetry.PayloadOrigin,
+  decode_origin: telemetry.DecodeOrigin,
+) -> Result(a, codec.DecodeError) {
+  use _ <- result.try(check_payload(payload, payload_origin, decode_origin))
+  decode_reported(payload, decoder, decode_origin)
+}
+
+fn check_payload(
+  payload: BitArray,
+  payload_origin: telemetry.PayloadOrigin,
+  decode_origin: telemetry.DecodeOrigin,
+) -> Result(Nil, codec.DecodeError) {
+  let cap = config.get().max_payload_size_bytes
+  case payload_size(payload) {
+    Ok(size) if size > cap -> {
+      telemetry.emit(telemetry.PayloadRejected(size, cap, payload_origin))
+      Error(codec.PayloadTooLarge(size))
+    }
+    Ok(_) -> Ok(Nil)
+    Error(Nil) ->
+      report_decode_error(
+        codec.InvalidBinary("payload is not a binary"),
+        decode_origin,
+      )
+  }
+}
+
+fn decode_reported(
+  payload: BitArray,
+  decoder: codec.Decoder(a),
+  origin: telemetry.DecodeOrigin,
+) -> Result(a, codec.DecodeError) {
+  case codec.decode(decoder, payload) {
+    Ok(value) -> Ok(value)
+    Error(e) -> report_decode_error(e, origin)
+  }
+}
+
+fn report_decode_error(
+  error: codec.DecodeError,
+  origin: telemetry.DecodeOrigin,
+) -> Result(a, codec.DecodeError) {
+  telemetry.emit(telemetry.DecodeFailed(
+    codec.decode_error_to_string(error),
+    origin,
+  ))
+  Error(error)
+}
+
+@external(erlang, "distribute_ffi_utils", "payload_size")
+fn payload_size(payload: BitArray) -> Result(Int, Nil)
 
 /// Clamp a user-supplied timeout to a non-negative value before it
 /// reaches an Erlang `receive after Timeout -> ...` expression.
@@ -407,27 +448,23 @@ pub fn call(
                 }
                 Ok(GotReply(resp_bits)) -> {
                   process.demonitor_process(mon)
-                  let resp_size = bit_array.byte_size(resp_bits)
-                  case resp_size > cap {
-                    True -> {
-                      telemetry.emit(telemetry.PayloadRejected(
-                        resp_size,
-                        cap,
-                        telemetry.PayloadOnCallResponse,
-                      ))
-                      Error(CallPayloadTooLarge(resp_size))
-                    }
-                    False ->
-                      case codec.decode(response_decoder, resp_bits) {
-                        Ok(value) -> Ok(value)
-                        Error(e) -> {
-                          telemetry.emit(telemetry.DecodeFailed(
-                            codec.decode_error_to_string(e),
-                            telemetry.DecodeOnCallReply,
-                          ))
-                          Error(CallDecodeFailed(e))
-                        }
-                      }
+                  case
+                    check_payload(
+                      resp_bits,
+                      telemetry.PayloadOnCallResponse,
+                      telemetry.DecodeOnCallReply,
+                    )
+                  {
+                    Error(codec.PayloadTooLarge(size)) ->
+                      Error(CallPayloadTooLarge(size))
+                    Error(e) -> Error(CallDecodeFailed(e))
+                    Ok(Nil) ->
+                      decode_reported(
+                        resp_bits,
+                        response_decoder,
+                        telemetry.DecodeOnCallReply,
+                      )
+                      |> result.map_error(CallDecodeFailed)
                   }
                 }
               }
