@@ -259,8 +259,9 @@ more general "tie cleanup to any PID" pattern.
 
   - `conflict.lowest_pid_wins()` / `highest_pid_wins()`; stable
     tiebreakers when no domain policy fits.
-  - `conflict.keep_local()`; always prefer the PID running on
-    the resolver's node.
+  - `conflict.keep_local()`; keeps the PID on the node where `:global`
+    runs the resolver, which is the one whose name sorts first. Use
+    `node_priority` to make a given node win.
   - `conflict.node_priority(["primary@host", "secondary@host"])`
     defines a static hierarchy: PIDs on listed nodes beat PIDs on
     unlisted nodes; ties within the list use lowest-PID.
