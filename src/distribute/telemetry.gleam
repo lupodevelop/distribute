@@ -4,7 +4,7 @@
 //// boundary: registry operations, atom-budget exhaustion, payload
 //// rejection, call lifecycle, decode failures, orphan cleanup. The
 //// sink is **opt-in**: with no sink installed, every emit point is a
-//// branch on a missing ETS entry and a return. Microseconds, lock-
+//// branch on a missing `persistent_term` and a return. Microseconds, lock-
 //// free, zero allocation.
 ////
 //// ## Why one global sink instead of `_observed` variants
@@ -131,11 +131,11 @@
 //// downstream consumers (e.g. logger + metrics + audit) installs
 //// **one** sink that fans out internally to whatever it cares about.
 ////
-//// **Storage**. Sink reference is held in an ETS table
-//// (`distribute_telemetry_sink_table`, `public`, `read_concurrency`).
-//// Reads on the hot path are lock-free; writes (`install`/`reset`)
-//// trigger no global GC. Production code is expected to call
-//// `install` exactly once at boot.
+//// **Storage**. The sink is held in `persistent_term`, so it stays
+//// installed after the process that called `install` exits. Reads on
+//// the hot path are lock-free; replacing an installed sink triggers a
+//// global GC pass. Production code is expected to call `install`
+//// exactly once at boot.
 
 import gleam/erlang/process
 import gleam/option
