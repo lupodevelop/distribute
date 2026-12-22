@@ -2,58 +2,45 @@
 
 <!-- markdownlint-disable MD024 MD049 MD060 -->
 
-## Unreleased
+## v4.0.2 (2026-12-22)
 
-### Changed
+Bug fixes only. No public signature or wire-format changes: 4.0.1 and 4.0.2
+nodes interoperate. By Daniele (@lupodevelop).
 
-- `register_global_with_resolver` rejects invalid names with
-  `InvalidArgument`, like `register_global`.
-- The `BitArray` encoder rejects values that are not a whole number of bytes
-  with `InvalidValue`. They used to be sent and then fail to decode.
-- `start_resource_owner` unlinks from its caller once the resource is open, so
-  a `close` that raises no longer kills the caller.
+**Check before upgrading:** custom conflict resolvers now kill the losing
+process, as documented. Processes that used to survive a healed partition
+will be terminated. This is guaranteed only once every node runs 4.0.2.
 
 ### Fixed
 
+- Kill the losing process when a custom conflict resolver settles a healed
+  partition. `Keep` and the timeout/crash fallback left the loser running
+  unregistered, and `KillBoth` left both alive. Keeping a PID outside the
+  conflict now triggers the fallback instead of dropping the name.
 - Reject non-binary payloads with `InvalidBinary` instead of crashing the
   receiving process. Covers actors, selectors, `receive` and `call` replies (#19).
-- Keep the distribution atom-budget counter alive for the entire VM lifetime.
-  The previous ETS table disappeared when its first caller exited, resetting
-  the budget and potentially crashing concurrent readers. The atomics reference
-  is now published once in `persistent_term` under a node-local initialisation
-  lock; subsequent reads and reservations remain lock-free. Public APIs and
-  wire formats are unchanged.
 - Reject compressed Subjects, which could expand far past the payload limit
   (#20), and Subjects followed by trailing bytes (#21).
-- Reserve atom-budget slots with compare-and-swap instead of a speculative
-  increment followed by rollback. Killing a caller denied by an exhausted
-  budget no longer leaves the counter inflated or prevents later use of
-  newly granted capacity.
+- Keep the telemetry sink installed after the process that installed it exits;
+  every later event was lost (#22). Replacing an installed sink now triggers a
+  global GC pass, so install it once at boot.
 - Replace the distribution cookie with `[redacted cookie]` in
   `AtomBudgetExhausted` telemetry events (#23).
-- Recheck whether an atom already exists after a stale lookup. Callers now
-  reuse a concurrently created atom even at the budget cap, and refund a
-  reservation when the atom is found before their own creation attempt.
-- Kill the losing process when a custom conflict resolver settles a healed
-  partition, as documented. `Keep` and the timeout/crash fallback used to
-  leave the loser running unregistered, and `KillBoth` left both alive.
-  A resolver that keeps a PID outside the conflict now triggers the fallback
-  instead of silently dropping the name.
+- Keep the atom-budget counter for the whole VM lifetime. It was reset when the
+  first process to use it exited.
+- Refused requests no longer consume atom-budget slots, and an atom created
+  concurrently by another caller is reused even at the cap.
+- Reject invalid names in `register_global_with_resolver` with
+  `InvalidArgument`, like `register_global`.
+- Reject bit arrays that are not a whole number of bytes with `InvalidValue`.
+  They were sent and then failed to decode.
+- Unlink `start_resource_owner` from its caller once the resource is open, so a
+  `close` that raises no longer kills the caller.
 
 ### Tests
 
-- Fail missing multinode prerequisites in CI and strict local runs, and print
-  explicit skip reasons in other local runs. Start Z3 registrations behind a
-  peer-side readiness barrier, check setup and registration results, and clean
-  up peers even when assertions fail.
-- Cover minimum and current toolchains in CI, update and pin the action
-  revisions, and remove the unused Node.js setup step.
-
-### Changed
-
-- The telemetry sink now stays installed after the process that installed it
-  exits; it used to vanish and drop every later event (#22). Replacing an
-  installed sink triggers a global GC pass, so install it once at boot.
+- CI covers the minimum and current toolchains and fails when real multi-node
+  tests cannot run. Local runs report them as skipped.
 
 ## v4.0.1 (2026-07-12)
 
