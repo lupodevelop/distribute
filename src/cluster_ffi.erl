@@ -21,7 +21,8 @@
 %% Atom-budget exhaustion is observable via telemetry. The FFI emits
 %% `AtomBudgetExhausted(<offending input>, AtomBudgetOnStartNode)`
 %% before returning the typed error, so observers see *which* input
-%% (name or cookie) ran the budget out. The Gleam side does not
+%% (name or cookie) ran the budget out. The cookie is a secret, so it is
+%% reported as `[redacted cookie]`. The Gleam side does not
 %% re-emit; doing so would lose the input attribution because the
 %% public StartError is a unit constructor.
 start_node(Name, Cookie) ->
@@ -40,7 +41,8 @@ start_node(Name, Cookie) ->
                         {error, {invalid_cookie_format, <<"cookie failed format validation">>}};
                     {error, atom_budget_exceeded} ->
                         telemetry_ffi:emit(
-                            {atom_budget_exhausted, Cookie, atom_budget_on_start_node}
+                            {atom_budget_exhausted, <<"[redacted cookie]">>,
+                             atom_budget_on_start_node}
                         ),
                         {error, start_atom_budget_exceeded};
                     {ok, CookieAtom} ->

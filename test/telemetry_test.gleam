@@ -277,15 +277,14 @@ pub fn register_typed_tag_mismatch_emits_failed_test() {
   telemetry.reset()
 }
 
-pub fn start_node_cookie_budget_emits_with_cookie_as_input_test() {
+pub fn start_node_cookie_budget_emits_redacted_cookie_test() {
   // Burn the budget down to exactly 1 with a connect, so the node
   // name becomes an existing atom (free on lookup). Then call
   // start_node with the SAME name plus a fresh cookie: name lookup
   // succeeds via `binary_to_existing_atom`, cookie creation tries to
   // reserve a fresh slot, and the budget refuses. The FFI must emit
-  // `AtomBudgetExhausted` with the *cookie* as `attempted_input`,
-  // not the name. otherwise observability cannot distinguish
-  // which input ran the budget out.
+  // `AtomBudgetExhausted` with a marker that identifies the cookie as
+  // the offending input without exposing its value.
   config.reset()
   let assert Ok(Nil) =
     config.configure(
@@ -303,28 +302,15 @@ pub fn start_node_cookie_budget_emits_with_cookie_as_input_test() {
   let _ = cluster.start_node(node_name, cookie)
 
   let drained = drain_events(events, [])
-  let saw_cookie =
-    list.any(drained, fn(e) {
+  let inputs =
+    list.filter_map(drained, fn(e) {
       case e {
-        telemetry.AtomBudgetExhausted(input, telemetry.AtomBudgetOnStartNode)
-          if input == cookie
-        -> True
-        _ -> False
+        telemetry.AtomBudgetExhausted(input, telemetry.AtomBudgetOnStartNode) ->
+          Ok(input)
+        _ -> Error(Nil)
       }
     })
-  should.be_true(saw_cookie)
-
-  // And the (incorrect) attribution to the node name must NOT be present.
-  let saw_name =
-    list.any(drained, fn(e) {
-      case e {
-        telemetry.AtomBudgetExhausted(input, telemetry.AtomBudgetOnStartNode)
-          if input == node_name
-        -> True
-        _ -> False
-      }
-    })
-  should.be_false(saw_name)
+  should.equal(inputs, ["[redacted cookie]"])
 
   config.reset()
   let assert Ok(Nil) = config.configure(config.default())
