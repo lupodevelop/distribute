@@ -120,10 +120,10 @@ fn exit_shutdown(pid: process.Pid) -> Bool
 ///
 /// Atom-budget exhaustion: the FFI emits
 /// `AtomBudgetExhausted(<offending input>, AtomBudgetOnStartNode)`
-/// before returning, with the actual offending input (name or
-/// cookie). We do not re-emit here because the public unit
-/// constructor `StartAtomBudgetExceeded` cannot carry that
-/// attribution.
+/// before returning, with the actual node name, or the marker
+/// `[redacted cookie]` when the cookie was refused. We do not re-emit
+/// here because the public unit constructor `StartAtomBudgetExceeded`
+/// cannot carry that attribution.
 ///
 /// ## Blocking and OS-level dependencies
 ///

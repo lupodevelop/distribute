@@ -80,7 +80,8 @@
 ////   ownership ACL passed and `whereis` succeeded).
 //// - `AtomBudgetExhausted(attempted_input, where)`:`attempted_input`
 ////   is the raw binary the caller passed (treat as untrusted: log
-////   bytes, never feed back to atom creation). `where` distinguishes
+////   bytes, never feed back to atom creation), except for a cookie,
+////   which is reported as `[redacted cookie]`. `where` distinguishes
 ////   `connect` / `start_node` / `ping`. All three paths emit on
 ////   budget refusal; `ping`'s emit is wired at the FFI layer
 ////   (`cluster_ffi:ping/1`) because its public Gleam return is `Bool`
