@@ -91,8 +91,8 @@ pub type Config {
     ///
     /// Default 5 000 ms.
     resource_owner_poll_ms: Int,
-    /// Grace window while waiting for proxy DOWN in `cluster.health`
-    /// timeout teardown.
+    /// No longer used: `cluster.health` has no proxy to wait for. Kept so
+    /// that existing configurations still compile.
     ///
     /// Default 1 000 ms.
     health_proxy_shutdown_grace_ms: Int,

@@ -49,25 +49,6 @@ pub fn health_partition_invariant_test() {
   total |> should.equal(h.connected_count)
 }
 
-pub fn health_parallelism_cap_is_bounded_test() {
-  should.equal(cluster.health_parallelism_cap(0), 0)
-  should.equal(cluster.health_parallelism_cap(1), 1)
-  should.equal(cluster.health_parallelism_cap(32), 32)
-  should.equal(cluster.health_parallelism_cap(200), 32)
-}
-
-pub fn stable_partition_preserves_connected_order_test() {
-  let connected = ["n1", "n2", "n3", "n4", "n5"]
-  // Simulate out-of-order worker replies, duplicates, and unknown values.
-  let reachable_candidates = ["n4", "n2", "n2", "n5", "ghost"]
-
-  let #(reachable, unreachable) =
-    cluster.stable_partition(connected, reachable_candidates)
-
-  should.equal(reachable, ["n2", "n4", "n5"])
-  should.equal(unreachable, ["n1", "n3"])
-}
-
 pub fn start_node_invalid_name_test() {
   // Missing @ should fail validation
   let result = cluster.start_node("invalid", "cookie")

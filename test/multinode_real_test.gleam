@@ -92,6 +92,13 @@ fn with_healed_conflict(
   })
 }
 
+@external(erlang, "multinode_real_ffi", "partition_with_frozen_peer")
+fn partition_with_frozen_peer(
+  frozen: PeerInternal,
+  live: PeerInternal,
+  timeout_ms: Int,
+) -> #(Bool, Int)
+
 fn with_distribution(test_id: String, run: fn() -> Nil) -> Nil {
   let prev = test_helpers.silence_logger()
   let result = ensure_distribution_ffi()
@@ -163,4 +170,22 @@ pub fn healed_partition_keeps_one_process_alive_test() {
 pub fn healed_partition_kill_both_leaves_none_alive_test() {
   use outcome <- with_healed_conflict("heal kill_both", conflict.kill_both())
   should.equal(outcome, #(False, False, False))
+}
+
+pub fn frozen_peer_is_unreachable_within_deadline_test() {
+  with_distribution("frozen peer", fn() {
+    let id = test_helpers.unique_id()
+    let assert Ok(Nil) =
+      with_peer("frozen peer", "frozen_" <> id, fn(frozen) {
+        let assert Ok(Nil) =
+          with_peer("frozen peer", "live_" <> id, fn(live) {
+            let #(only_live_reachable, elapsed_ms) =
+              partition_with_frozen_peer(frozen, live, 500)
+            should.be_true(only_live_reachable)
+            should.be_true(elapsed_ms < 2000)
+          })
+        Nil
+      })
+    Nil
+  })
 }
