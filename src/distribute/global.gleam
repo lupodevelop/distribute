@@ -314,9 +314,9 @@ fn report_decode_error(
 @external(erlang, "distribute_ffi_utils", "payload_size")
 fn payload_size(payload: BitArray) -> Result(Int, Nil)
 
-/// Clamp a user-supplied timeout to a non-negative value before it
-/// reaches an Erlang `receive after Timeout -> ...` expression.
-/// Erlang raises `timeout_value` for negative timeouts. We prefer a
+/// Clamp a user-supplied timeout to the range Erlang accepts before it
+/// reaches a `receive after Timeout -> ...` expression. Erlang raises
+/// `timeout_value` for timeouts outside it. We prefer a
 /// typed `DecodeTimeout` / `Timeout` over a process crash. Implemented
 /// in `distribute_ffi_utils:clamp_timeout/1` so `global` and
 /// `receiver` cannot drift on the clamp policy.
@@ -580,7 +580,7 @@ pub fn call_isolated(
   case
     process.selector_receive(
       selector,
-      clamped_timeout_ms + isolated_call_proxy_buffer_ms,
+      clamp_timeout(clamped_timeout_ms + isolated_call_proxy_buffer_ms),
     )
   {
     Ok(IsolatedReady(result)) -> {

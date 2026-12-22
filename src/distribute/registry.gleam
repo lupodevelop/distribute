@@ -179,6 +179,9 @@ fn whereis_ffi(name: String) -> Result(process.Pid, Nil)
 @external(erlang, "distribute_ffi_utils", "monotonic_ms")
 fn monotonic_ms() -> Int
 
+@external(erlang, "distribute_ffi_utils", "clamp_timeout")
+fn clamp_timeout(ms: Int) -> Int
+
 @external(erlang, "distribute_ffi_utils", "subject_tag_matches_name")
 fn subject_tag_matches_name(
   subject: process.Subject(BitArray),
@@ -671,7 +674,7 @@ fn do_async_loop(
             True -> poll_interval_ms
             False -> remaining
           }
-          case process.selector_receive(caller_dead, wait_ms) {
+          case process.selector_receive(caller_dead, clamp_timeout(wait_ms)) {
             Ok(Nil) -> Nil
             Error(Nil) ->
               do_async_loop(
