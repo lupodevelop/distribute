@@ -438,3 +438,21 @@ pub fn register_with_resolver_ffi_invalid_pid_returns_error_test() {
 
 @external(erlang, "conflict_test_ffi", "bogus_term_as_pid")
 fn bogus_term_as_pid() -> process.Pid
+
+pub fn register_global_with_resolver_rejects_invalid_name_test() {
+  let name = "invalid name " <> test_helpers.unique_id()
+  let gs =
+    global.unsafe_from_name(
+      name,
+      process.self(),
+      codec.int_encoder(),
+      codec.int_decoder(),
+    )
+  let assert Error(registry.InvalidArgument(_)) =
+    registry.register_global_with_resolver(
+      registry.named(name, codec.int()),
+      gs,
+      conflict.lowest_pid_wins(),
+    )
+  should.be_false(registry.is_registered(name))
+}

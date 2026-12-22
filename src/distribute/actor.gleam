@@ -471,7 +471,8 @@ fn resource_owner_poll_ms() -> Int {
 /// it returns, the owner dies, and because it is linked, it pulls the 
 /// actor down with it immediately. This prevents the "partial failure" 
 /// scenario where the actor survives but its critical resource failed 
-/// to initialize.
+/// to initialize. The link is dropped once `open()` returns, so a later
+/// failure in `close` cannot take the caller down.
 ///
 /// The owner uses a `process.monitor` on `lifetime`. Monitor delivery
 /// is asynchronous but reliable: the BEAM guarantees a `DOWN` for
@@ -530,9 +531,11 @@ pub fn start_resource_owner(
   close: fn(resource) -> Nil,
   lifetime: process.Pid,
 ) -> process.Pid {
+  let caller = process.self()
   process.spawn(fn() {
     process.trap_exits(True)
     let resource = open()
+    process.unlink(caller)
     let mon = process.monitor(lifetime)
     let down_selector =
       process.new_selector()

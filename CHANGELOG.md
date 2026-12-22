@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+### Changed
+
+- `register_global_with_resolver` rejects invalid names with
+  `InvalidArgument`, like `register_global`.
+- The `BitArray` encoder rejects values that are not a whole number of bytes
+  with `InvalidValue`. They used to be sent and then fail to decode.
+- `start_resource_owner` unlinks from its caller once the resource is open, so
+  a `close` that raises no longer kills the caller.
+
 ### Fixed
 
 - Reject non-binary payloads with `InvalidBinary` instead of crashing the

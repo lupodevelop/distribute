@@ -519,3 +519,42 @@ pub fn resource_owner_close_runs_when_lifetime_already_dead_test() {
   let assert Ok(seen_token) = process.receive(close_events, 2000)
   should.equal(seen_token, 42)
 }
+
+fn caller_survives_owner(open: fn() -> Nil, close: fn(Nil) -> Nil) -> Bool {
+  let prev = test_helpers.silence_logger()
+  let owner_pid = process.new_subject()
+  let lifetime = process.spawn_unlinked(fn() { process.sleep(50) })
+  let caller =
+    process.spawn_unlinked(fn() {
+      process.send(owner_pid, actor.start_resource_owner(open, close, lifetime))
+      process.sleep_forever()
+    })
+  let assert Ok(owner) = process.receive(owner_pid, 1000)
+  let monitor = process.monitor(owner)
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+  // The caller receives its exit signal independently of our DOWN.
+  process.sleep(50)
+  let survived = process.is_alive(caller)
+  process.kill(caller)
+  test_helpers.restore_logger(prev)
+  survived
+}
+
+pub fn resource_owner_close_failure_does_not_kill_caller_test() {
+  caller_survives_owner(fn() { Nil }, fn(_) { panic as "close failed" })
+  |> should.be_true
+}
+
+pub fn resource_owner_open_failure_kills_caller_test() {
+  caller_survives_owner(
+    fn() {
+      process.sleep(20)
+      panic as "open failed"
+    },
+    fn(_) { Nil },
+  )
+  |> should.be_false
+}

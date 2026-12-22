@@ -292,14 +292,12 @@ pub fn bool_decoder() -> Decoder(Bool) {
 pub fn bitarray_encoder() -> Encoder(BitArray) {
   fn(bytes) {
     let len = bit_array.byte_size(bytes)
-    case len > unsigned_32_max {
-      True ->
-        Error(ValueTooLarge(
-          "bitarray of "
-          <> int.to_string(len)
-          <> " bytes exceeds 32-bit length prefix",
-        ))
-      False -> Ok(<<len:32, bytes:bits>>)
+    case bit_array.bit_size(bytes) == len * 8 {
+      False -> Error(InvalidValue("bitarray is not a whole number of bytes"))
+      True -> {
+        use _ <- result.try(check_32bit_length(len, "bitarray"))
+        Ok(<<len:32, bytes:bits>>)
+      }
     }
   }
 }

@@ -640,3 +640,8 @@ pub fn v3_subject_decoder_rejects_short_prefix_test() {
   let result = codec.subject_decoder()(v3_bin)
   should.be_error(result)
 }
+
+pub fn bitarray_encoder_rejects_partial_bytes_test() {
+  let assert Error(codec.InvalidValue(_)) =
+    codec.encode(codec.bitarray_encoder(), <<1, 5:3>>)
+}

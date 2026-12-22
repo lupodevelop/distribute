@@ -31,6 +31,7 @@ Requires Gleam 1.16 or newer, Erlang target only.
 import distribute
 import distribute/codec
 import distribute/receiver
+import gleam/io
 
 let greeter = distribute.named("greeter", codec.string())
 
@@ -106,20 +107,23 @@ Subscribe to cluster events (`NodeUp`, `NodeDown`) to react to node topology cha
 
 ```gleam
 import distribute
-import distribute/cluster/monitor
+import distribute/cluster_monitor
+import gleam/erlang/process
+import gleam/io
 
-let subj = process.new_subject()
-let assert Ok(m) = distribute.subscribe(subj)
+let assert Ok(monitor) = distribute.start_monitor()
+let events = process.new_subject()
+distribute.subscribe(monitor, events)
 
-// In your actor/process
-case process.receive(subj, 5000) {
-  Ok(monitor.NodeUp(node)) -> io.println("Node joined: " <> node)
-  Ok(monitor.NodeDown(node)) -> io.println("Node left: " <> node)
-  _ -> Nil
+// In the process that created `events`
+case process.receive(events, 5000) {
+  Ok(cluster_monitor.NodeUp(node)) -> io.println("Node joined: " <> node)
+  Ok(cluster_monitor.NodeDown(node)) -> io.println("Node left: " <> node)
+  Error(Nil) -> Nil
 }
 
 // Later
-distribute.unsubscribe(m)
+distribute.unsubscribe(monitor, events)
 ```
 
 ## Caveats
