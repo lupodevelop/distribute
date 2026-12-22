@@ -170,19 +170,9 @@ pub fn start(
   handler: fn(msg, state) -> receiver.HandlerStep(state),
   init_timeout_ms: Int,
 ) -> Result(global.GlobalSubject(msg), actor.StartError) {
-  case
-    receiver.start_distributed_worker(
-      registry.typed_name_to_string(typed_name),
-      initial_state,
-      registry.typed_name_encoder(typed_name),
-      registry.typed_name_decoder(typed_name),
-      handler,
-      init_timeout_ms,
-    )
-  {
-    Ok(started) -> Ok(started.data)
-    Error(err) -> Error(err)
-  }
+  start_observed(typed_name, initial_state, handler, init_timeout_ms, fn(_) {
+    Nil
+  })
 }
 
 /// Like `start`, but uses `config.get().default_init_timeout_ms` as the init timeout.
@@ -309,28 +299,13 @@ pub fn start_registered(
   handler: fn(msg, state) -> receiver.HandlerStep(state),
   init_timeout_ms: Int,
 ) -> Result(global.GlobalSubject(msg), StartRegisteredError) {
-  let name = registry.typed_name_to_string(typed_name)
-  case
-    receiver.start_distributed_worker(
-      name,
-      initial_state,
-      registry.typed_name_encoder(typed_name),
-      registry.typed_name_decoder(typed_name),
-      handler,
-      init_timeout_ms,
-    )
-  {
-    Ok(started) -> {
-      case registry.register_global(typed_name, started.data) {
-        Ok(_) -> Ok(started.data)
-        Error(err) -> {
-          terminate_orphan_gracefully(started.pid)
-          Error(GlobalRegisterFailed(err))
-        }
-      }
-    }
-    Error(err) -> Error(ActorStartFailed(err))
-  }
+  start_registered_observed(
+    typed_name,
+    initial_state,
+    handler,
+    init_timeout_ms,
+    fn(_) { Nil },
+  )
 }
 
 /// Like `start_supervised`, with `config.get().default_init_timeout_ms`.
