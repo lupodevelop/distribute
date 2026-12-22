@@ -415,7 +415,10 @@ pub fn register_global_with_resolver(
     True ->
       case global.owner(gs) {
         Ok(pid) -> {
-          let outcome = register_with_resolver_ffi(tn.name, pid, resolver)
+          let outcome = case validate_name(tn.name) {
+            Ok(_) -> register_with_resolver_ffi(tn.name, pid, resolver)
+            Error(e) -> Error(e)
+          }
           emit_register_outcome(tn.name, outcome)
           outcome
         }

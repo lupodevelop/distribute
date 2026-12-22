@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Changed
+
+- `register_global_with_resolver` rejects invalid names with
+  `InvalidArgument`, like `register_global`.
+
 ### Fixed
 
 - Keep the distribution atom-budget counter alive for the entire VM lifetime.
