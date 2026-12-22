@@ -17,9 +17,14 @@ mailbox-safe `call_isolated`, conflict-resolver hook on the
 registry, structured telemetry on every load-bearing boundary.
 See [`CHANGELOG.md`](./CHANGELOG.md) for the full breakdown.
 
-## v4.0.1 patch (target: within ~2 weeks of v4.0.0)
+## v4.0.1 and v4.0.2 shipped
 
-Bug fix only, no new features.
+Bug fixes only. See [`CHANGELOG.md`](./CHANGELOG.md).
+
+## v4.1.0 minor (target: weeks-to-months)
+
+Strictly additive. No breaking changes for users staying on
+`:global`.
 
 - **`registry.lookup_async` zombie under net-split.** When the
   peer that holds a registered name leaves the cluster mid-poll,
@@ -31,12 +36,6 @@ Bug fix only, no new features.
   asserts that 100+ pending lookups toward a deliberately-killed
   peer all return inside a small grace window rather than
   running to deadline.
-
-## v4.1.0 minor (target: weeks-to-months)
-
-Strictly additive. No breaking changes for users staying on
-`:global`.
-
 - **Backend abstraction (Phase 1).** Introduce an opaque
   registry-backend type with one constructor today
   (`global_backend()`) so that future minor releases can add
@@ -50,7 +49,9 @@ Strictly additive. No breaking changes for users staying on
 
 ## v4.2.0 minor (Target: Absolute Priority)
 
-Opt-in second backend: `syn`. Attualmente `:global` strozza i cluster superiori a 50 nodi, rendendo `distribute` limitato. Il passaggio a `syn` è il vero step enterprise.
+Opt-in second backend: `syn`. Today `:global` becomes a bottleneck in
+clusters of more than about 50 nodes, which limits `distribute`. Moving to
+`syn` removes that limit.
 
 - **`syn`-backed registry as a sibling package.** Likely shipped
   as `distribute_syn` so users staying on `:global` do not pull
