@@ -96,8 +96,8 @@ pub fn receive_typed(
   }
 }
 
-/// Clamp a user-supplied timeout to a non-negative value before it
-/// reaches an Erlang `receive after Timeout -> ...` expression.
+/// Clamp a user-supplied timeout to the range Erlang accepts before it
+/// reaches a `receive after Timeout -> ...` expression.
 /// Shared with `global.clamp_timeout` via FFI so the clamp policy
 /// cannot drift between modules.
 @external(erlang, "distribute_ffi_utils", "clamp_timeout")

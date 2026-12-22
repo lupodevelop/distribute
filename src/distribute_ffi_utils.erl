@@ -267,13 +267,11 @@ is_valid_registry_name(_) -> false.
 is_registry_name_char(C) ->
     is_node_name_char(C) orelse C =:= $..
 
-%% Clamp a user-supplied timeout to a non-negative integer before it
-%% reaches an Erlang `receive after Timeout -> ...' expression.
-%% Erlang raises `timeout_value' for negative timeouts; both `global'
-%% and `receiver' bind here so they cannot drift on the clamp policy.
--spec clamp_timeout(integer()) -> non_neg_integer().
-clamp_timeout(Ms) when is_integer(Ms), Ms < 0 -> 0;
-clamp_timeout(Ms) when is_integer(Ms) -> Ms.
+%% Clamp a user-supplied timeout to the range `receive ... after' accepts,
+%% 0..2^32 - 1 ms (about 49 days). Erlang raises `timeout_value' outside it.
+%% `global', `receiver' and `registry' share this so the policy cannot drift.
+-spec clamp_timeout(integer()) -> 0..16#FFFFFFFF.
+clamp_timeout(Ms) when is_integer(Ms) -> min(max(Ms, 0), 16#FFFFFFFF).
 
 %% Size in bytes of a payload read from a mailbox. A peer can send any term
 %% under a valid Subject tag, so the static BitArray type is not a guarantee.
