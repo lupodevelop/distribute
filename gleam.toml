@@ -1,5 +1,5 @@
 name = "distribute"
-version = "4.0.2"
+version = "4.0.3"
 description = "Typed distributed messaging for Gleam on the BEAM."
 licences = ["MIT"]
 repository = { type = "github", user = "lupodevelop", repo = "distribute" }
