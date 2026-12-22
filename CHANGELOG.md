@@ -14,6 +14,8 @@
   is now published once in `persistent_term` under a node-local initialisation
   lock; subsequent reads and reservations remain lock-free. Public APIs and
   wire formats are unchanged.
+- Reject compressed Subjects, which could expand far past the payload limit
+  (#20), and Subjects followed by trailing bytes (#21).
 - Reserve atom-budget slots with compare-and-swap instead of a speculative
   increment followed by rollback. Killing a caller denied by an exhausted
   budget no longer leaves the counter inflated or prevents later use of
