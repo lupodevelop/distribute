@@ -34,6 +34,15 @@ fn long_lived_pid() -> process.Pid {
   process.spawn_unlinked(fn() { process.sleep(60_000) })
 }
 
+fn assert_only_survivor(
+  winner: process.Pid,
+  p1: process.Pid,
+  p2: process.Pid,
+) -> Nil {
+  should.equal(process.is_alive(p1), p1 == winner)
+  should.equal(process.is_alive(p2), p2 == winner)
+}
+
 fn capture_into(events: process.Subject(telemetry.Event)) -> Nil {
   telemetry.install(fn(event) {
     process.send(events, event)
@@ -197,6 +206,7 @@ pub fn ffi_shim_timeout_falls_back_and_emits_failed_test() {
     False -> p2
   }
   should.equal(winner, expected_winner)
+  assert_only_survivor(winner, p1, p2)
 
   let drained = drain_events(events, [])
   let saw_failed =
@@ -236,6 +246,7 @@ pub fn ffi_shim_panic_falls_back_and_emits_failed_test() {
     False -> p2
   }
   should.equal(winner, expected_winner)
+  assert_only_survivor(winner, p1, p2)
 
   let drained = drain_events(events, [])
   let saw_failed =
@@ -271,6 +282,7 @@ pub fn ffi_shim_worker_down_emits_non_timeout_failure_test() {
     False -> p2
   }
   should.equal(winner, expected_winner)
+  assert_only_survivor(winner, p1, p2)
 
   let drained = drain_events(events, [])
   let saw_non_timeout_failure =
@@ -300,6 +312,7 @@ pub fn ffi_shim_keep_emits_resolved_with_winner_test() {
 
   let winner = invoke_wrapped_resolver("conflict_keep_test", p1, p2, resolver)
   should.equal(winner, p1)
+  assert_only_survivor(winner, p1, p2)
 
   let drained = drain_events(events, [])
   let saw_resolved =
@@ -313,6 +326,43 @@ pub fn ffi_shim_keep_emits_resolved_with_winner_test() {
 
   process.kill(p1)
   process.kill(p2)
+  telemetry.reset()
+}
+
+pub fn ffi_shim_keep_of_foreign_pid_falls_back_test() {
+  // `:global` drops the name when a resolver returns a PID that is not
+  // one of the contenders, so the shim must treat it as a failure.
+  telemetry.reset()
+  let events = process.new_subject()
+  capture_into(events)
+
+  let p1 = long_lived_pid()
+  let p2 = long_lived_pid()
+  let foreign = long_lived_pid()
+  let resolver = fn(_name, _pid1, _pid2) { conflict.Keep(foreign) }
+
+  let winner =
+    invoke_wrapped_resolver("conflict_foreign_test", p1, p2, resolver)
+  let expected_winner = case is_pid_lt(p1, p2) {
+    True -> p1
+    False -> p2
+  }
+  should.equal(winner, expected_winner)
+  assert_only_survivor(winner, p1, p2)
+  should.be_true(process.is_alive(foreign))
+
+  let saw_failed =
+    list.any(drain_events(events, []), fn(e) {
+      case e {
+        telemetry.ConflictResolverFailed(_, _) -> True
+        _ -> False
+      }
+    })
+  should.be_true(saw_failed)
+
+  process.kill(p1)
+  process.kill(p2)
+  process.kill(foreign)
   telemetry.reset()
 }
 
@@ -333,6 +383,8 @@ pub fn ffi_shim_kill_both_emits_resolved_with_none_test() {
       resolver,
     )
   should.be_true(none_returned)
+  should.be_false(process.is_alive(p1))
+  should.be_false(process.is_alive(p2))
 
   let drained = drain_events(events, [])
   let saw_resolved_none =

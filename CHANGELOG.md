@@ -19,6 +19,11 @@
 - Recheck whether an atom already exists after a stale lookup. Callers now
   reuse a concurrently created atom even at the budget cap, and refund a
   reservation when the atom is found before their own creation attempt.
+- Kill the losing process when a custom conflict resolver settles a healed
+  partition, as documented. `Keep` and the timeout/crash fallback used to
+  leave the loser running unregistered, and `KillBoth` left both alive.
+  A resolver that keeps a PID outside the conflict now triggers the fallback
+  instead of silently dropping the name.
 
 ### Tests
 

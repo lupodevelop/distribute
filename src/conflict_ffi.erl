@@ -3,7 +3,10 @@
 %% `:global.register_name/3` accepts a third argument: a 3-arity
 %% function the global_name_server invokes when two nodes register
 %% the same name (typically after a partition heal). The resolver
-%% must return the winning Pid, or the atom `none` to kill both.
+%% must return the winning Pid, or the atom `none` to drop the name.
+%% `:global` only updates its name table: terminating the losers is
+%% the resolver's job, as `:global.random_exit_name/3` does, so
+%% `safe_invoke/5` kills every contender that did not win.
 %%
 %% **Critical operational constraint**: the resolver runs *inside*
 %% the global_name_server process. If the user's Gleam resolver
@@ -28,7 +31,7 @@
 %% pair is what operators watch to detect "our resolver is broken"
 %% versus "our cluster is flapping".
 -module(conflict_ffi).
--export([register_with_resolver/3, default_resolver_timeout_ms/0]).
+-export([register_with_resolver/3, default_resolver_timeout_ms/0, safe_invoke/5]).
 
 %% Read-through to the configured deadline. Default is 1 000 ms
 %% (set in `config:default()` and mirrored in
@@ -64,9 +67,9 @@ register_with_resolver(Name, Pid, Resolver) when is_function(Resolver, 3) ->
 register_with_resolver(_Name, _Pid, _NotAFun) ->
     {error, invalid_process}.
 
-%% Run user resolver in an isolated worker. Returns the Pid the
-%% caller (`:global`) wants for the survivor, or `none` to kill
-%% both. Never raises; timeout teardown is bounded and cannot
+%% Run user resolver in an isolated worker and kill the contenders
+%% that did not win. Returns the surviving Pid, or `none` when both
+%% were killed. Never raises; timeout teardown is bounded and cannot
 %% wait forever on monitor delivery.
 safe_invoke(Resolver, Name, Pid1, Pid2, TimeoutMs) ->
     Parent = self(),
@@ -80,14 +83,17 @@ safe_invoke(Resolver, Name, Pid1, Pid2, TimeoutMs) ->
         Parent ! {Ref, Result}
     end),
     Outcome = receive
-        {Ref, {keep, WinnerPid}} when is_pid(WinnerPid) ->
+        {Ref, {keep, Winner}} when Winner =:= Pid1; Winner =:= Pid2 ->
             cleanup_worker_monitor(WorkerMon),
-            emit_resolved(Name, {some, WinnerPid}),
-            WinnerPid;
+            settle(Name, Winner, Pid1, Pid2);
+        {Ref, {keep, _Foreign}} ->
+            cleanup_worker_monitor(WorkerMon),
+            emit_resolver_failed(Name,
+                <<"resolver kept a pid that is not a contender">>),
+            run_fallback(Name, Pid1, Pid2);
         {Ref, kill_both} ->
             cleanup_worker_monitor(WorkerMon),
-            emit_resolved(Name, none),
-            none;
+            settle(Name, none, Pid1, Pid2);
         {Ref, {crashed, ReasonBin}} ->
             cleanup_worker_monitor(WorkerMon),
             emit_resolver_failed(Name, ReasonBin),
@@ -128,7 +134,11 @@ run_fallback(Name, Pid1, Pid2) ->
         true  -> Pid1;
         false -> Pid2
     end,
-    emit_resolved(Name, {some, Winner}),
+    settle(Name, Winner, Pid1, Pid2).
+
+settle(Name, Winner, Pid1, Pid2) ->
+    [exit(Pid, kill) || Pid <- [Pid1, Pid2], Pid =/= Winner],
+    emit_resolved(Name, case Winner of none -> none; _ -> {some, Winner} end),
     Winner.
 
 emit_resolved(Name, WinnerOption) ->

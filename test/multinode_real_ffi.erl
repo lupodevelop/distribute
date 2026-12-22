@@ -11,6 +11,8 @@
     start_peer/1,
     stop_peer/1,
     with_peer/3,
+    with_isolated_peer/3,
+    heal_conflict/4,
     connect_peer_to_origin/2,
     prerequisite_unavailable/2,
     race_register_global/3,
@@ -43,7 +45,20 @@ enabled(Key) ->
 
 %% Always stop a started peer, including when an assertion in Body fails.
 with_peer(TestId, ShortName, Body) ->
-    case start_peer(ShortName) of
+    run_with_peer(TestId, start_peer(ShortName), Body).
+
+%% Same, but the peer has no distribution link to any other node. Only
+%% the TCP control channel reaches it, so two such peers are partitioned.
+with_isolated_peer(TestId, ShortName, Body) ->
+    Started = case boot_peer(ShortName) of
+        {ok, Peer, Node} ->
+            {ok, #{peer => Peer, node => atom_to_binary(Node, utf8)}};
+        {error, _} = Error -> Error
+    end,
+    run_with_peer(TestId, Started, Body).
+
+run_with_peer(TestId, Started, Body) ->
+    case Started of
         {ok, Peer} ->
             try Body(Peer), {ok, nil}
             after stop_peer(Peer)
@@ -77,16 +92,19 @@ ensure_distribution() ->
 %% peer establishes Erlang distribution back to the origin so
 %% `erlang:send` from origin to peer works.
 start_peer(ShortName) ->
+    case boot_peer(ShortName) of
+        {ok, Peer, NodeAtom} -> connect_peer_to_origin(Peer, NodeAtom);
+        {error, _} = Error -> Error
+    end.
+
+boot_peer(ShortName) ->
     Cookie = atom_to_list(erlang:get_cookie()),
     [_, Host] = string:split(atom_to_list(node()), "@"),
     FullName = list_to_atom(binary_to_list(ShortName) ++ "@" ++ Host),
     Args = ["+S", "2:2", "-pa" | code:get_path()] ++ ["-setcookie", Cookie],
     try peer:start_link(#{name => FullName, connection => 0, args => Args,
                           wait_boot => 5000}) of
-        {ok, Peer, NodeAtom} ->
-            %% Exceptions in an `of` body are not handled by this catch:
-            %% only boot failures become skippable prerequisite errors.
-            connect_peer_to_origin(Peer, NodeAtom);
+        {ok, Peer, NodeAtom} -> {ok, Peer, NodeAtom};
         {error, StartReason} ->
             {error, iolist_to_binary(io_lib:format("~p", [StartReason]))}
     catch StartClass:StartException ->
@@ -199,6 +217,32 @@ race_register_global(#{peer := PeerA}, #{peer := PeerB}, Name) ->
         end
     catch Class:Reason ->
         {error, format_error(Class, Reason)}
+    end.
+
+%% Register Name on two partitioned peers with the given resolver, connect
+%% them, and report `{Registered, AliveA, AliveB}` once both name tables
+%% agree and only registered processes are alive, or at the deadline.
+heal_conflict(#{peer := PeerA}, #{peer := PeerB, node := NodeB}, Name, Resolver) ->
+    [A, B] = [begin
+        Pid = peer:call(Peer, erlang, spawn, [timer, sleep, [infinity]]),
+        {ok, nil} = peer:call(Peer, conflict_ffi, register_with_resolver,
+                              [Name, Pid, Resolver]),
+        Pid
+    end || Peer <- [PeerA, PeerB]],
+    true = peer:call(PeerA, net_kernel, connect_node, [binary_to_atom(NodeB, utf8)]),
+    Deadline = erlang:monotonic_time(millisecond) + 5000,
+    await_healed({PeerA, A}, {PeerB, B}, Name, Deadline).
+
+await_healed({PeerA, A} = SideA, {PeerB, B} = SideB, Name, Deadline) ->
+    ViewA = peer:call(PeerA, global, whereis_name, [Name]),
+    ViewB = peer:call(PeerB, global, whereis_name, [Name]),
+    AliveA = peer:call(PeerA, erlang, is_process_alive, [A]),
+    AliveB = peer:call(PeerB, erlang, is_process_alive, [B]),
+    Healed = ViewA =:= ViewB
+        andalso AliveA =:= (ViewA =:= A) andalso AliveB =:= (ViewA =:= B),
+    case Healed orelse erlang:monotonic_time(millisecond) >= Deadline of
+        true -> {ViewA =:= ViewB andalso ViewA =/= undefined, AliveA, AliveB};
+        false -> timer:sleep(50), await_healed(SideA, SideB, Name, Deadline)
     end.
 
 registration_contender(Parent, Ref, Name) ->
