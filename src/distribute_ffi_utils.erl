@@ -4,7 +4,7 @@
          to_node_atom_safe/1, to_cookie_atom_safe/1,
          exit_shutdown/1, subject_tag_matches_name/2,
          atom_budget_reset/0, is_valid_registry_name/1,
-         clamp_timeout/1, binary_copy/1]).
+         clamp_timeout/1, binary_copy/1, payload_size/1]).
 
 %% ----------------------------------------------------------------------------
 %% Atom-creation budget
@@ -274,6 +274,12 @@ is_registry_name_char(C) ->
 -spec clamp_timeout(integer()) -> non_neg_integer().
 clamp_timeout(Ms) when is_integer(Ms), Ms < 0 -> 0;
 clamp_timeout(Ms) when is_integer(Ms) -> Ms.
+
+%% Size in bytes of a payload read from a mailbox. A peer can send any term
+%% under a valid Subject tag, so the static BitArray type is not a guarantee.
+-spec payload_size(term()) -> {ok, non_neg_integer()} | {error, nil}.
+payload_size(Payload) when is_bitstring(Payload) -> {ok, byte_size(Payload)};
+payload_size(_) -> {error, nil}.
 
 all_chars_match(<<>>, _Pred) -> true;
 all_chars_match(<<C, Rest/binary>>, Pred) ->

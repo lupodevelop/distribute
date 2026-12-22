@@ -6,6 +6,8 @@
 
 ### Fixed
 
+- Reject non-binary payloads with `InvalidBinary` instead of crashing the
+  receiving process. Covers actors, selectors, `receive` and `call` replies (#19).
 - Keep the distribution atom-budget counter alive for the entire VM lifetime.
   The previous ETS table disappeared when its first caller exited, resetting
   the budget and potentially crashing concurrent readers. The atomics reference

@@ -3,7 +3,6 @@ import distribute/codec.{type DecodeError, type Decoder, type Encoder}
 import distribute/config
 import distribute/global
 import distribute/telemetry
-import gleam/bit_array
 import gleam/dynamic
 import gleam/erlang/process.{type Selector, type Subject}
 import gleam/otp/actor
@@ -83,7 +82,7 @@ pub fn receive_typed(
   case process.selector_receive(selector, clamp_timeout(timeout_ms)) {
     Ok(binary) ->
       case
-        decode_checked(
+        global.decode_checked(
           binary,
           decoder,
           telemetry.PayloadOnReceive,
@@ -121,7 +120,7 @@ pub fn selecting_typed(
 ) -> Selector(b) {
   process.select_map(selector, subject, fn(binary) {
     case
-      decode_checked(
+      global.decode_checked(
         binary,
         decoder,
         telemetry.PayloadOnReceive,
@@ -283,39 +282,6 @@ pub fn start_distributed_worker_observed(
 // Private helpers
 // ---------------------------------------------------------------------------
 
-/// Decode with payload size enforcement and telemetry emission.
-///
-/// Single source of truth for "size check before decode". Used by every
-/// path that turns a raw binary into a typed message; the `payload_origin`
-/// and `decode_origin` arguments distinguish the call site so the
-/// telemetry sink can label events accurately.
-fn decode_checked(
-  binary: BitArray,
-  decoder: Decoder(a),
-  payload_origin: telemetry.PayloadOrigin,
-  decode_origin: telemetry.DecodeOrigin,
-) -> Result(a, DecodeError) {
-  let cap = config.get().max_payload_size_bytes
-  let size = bit_array.byte_size(binary)
-  case size > cap {
-    True -> {
-      telemetry.emit(telemetry.PayloadRejected(size, cap, payload_origin))
-      Error(codec.PayloadTooLarge(size))
-    }
-    False ->
-      case decoder(binary) {
-        Ok(v) -> Ok(v)
-        Error(e) -> {
-          telemetry.emit(telemetry.DecodeFailed(
-            codec.decode_error_to_string(e),
-            decode_origin,
-          ))
-          Error(e)
-        }
-      }
-  }
-}
-
 /// Decode with size enforcement plus an observability hook.
 ///
 /// On any error (oversized OR decode failure), calls `on_decode_error` and
@@ -327,7 +293,7 @@ fn decode_observed(
   on_decode_error: fn(DecodeError) -> Nil,
 ) -> Result(a, Nil) {
   case
-    decode_checked(
+    global.decode_checked(
       binary,
       decoder,
       telemetry.PayloadOnActorInbound,
