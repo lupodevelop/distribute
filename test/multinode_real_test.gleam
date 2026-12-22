@@ -3,6 +3,7 @@
 //// runs print an explicit skip reason. Every started peer is cleaned up
 //// even when an assertion fails.
 
+import distribute/conflict
 import distribute/registry
 import gleam/erlang/process
 import gleeunit
@@ -55,6 +56,41 @@ fn race_register_global_ffi(
   b: PeerInternal,
   name: String,
 ) -> Result(#(Bool, Bool), String)
+
+@external(erlang, "multinode_real_ffi", "with_isolated_peer")
+fn with_isolated_peer(
+  test_id: String,
+  short_name: String,
+  run: fn(PeerInternal) -> Nil,
+) -> Result(Nil, String)
+
+/// Returns `#(name_registered, first_alive, second_alive)`.
+@external(erlang, "multinode_real_ffi", "heal_conflict")
+fn heal_conflict(
+  a: PeerInternal,
+  b: PeerInternal,
+  name: String,
+  resolver: conflict.Resolver,
+) -> #(Bool, Bool, Bool)
+
+fn with_healed_conflict(
+  test_id: String,
+  resolver: conflict.Resolver,
+  check: fn(#(Bool, Bool, Bool)) -> Nil,
+) -> Nil {
+  with_distribution(test_id, fn() {
+    let id = test_helpers.unique_id()
+    let assert Ok(Nil) =
+      with_isolated_peer(test_id, "heal_p1_" <> id, fn(p1) {
+        let assert Ok(Nil) =
+          with_isolated_peer(test_id, "heal_p2_" <> id, fn(p2) {
+            check(heal_conflict(p1, p2, "heal_" <> id, resolver))
+          })
+        Nil
+      })
+    Nil
+  })
+}
 
 fn with_distribution(test_id: String, run: fn() -> Nil) -> Nil {
   let prev = test_helpers.silence_logger()
@@ -113,4 +149,18 @@ pub fn z3_cross_node_register_global_picks_one_winner_test() {
       })
     Nil
   })
+}
+
+pub fn healed_partition_keeps_one_process_alive_test() {
+  use #(registered, first, second) <- with_healed_conflict(
+    "heal keep",
+    conflict.lowest_pid_wins(),
+  )
+  should.be_true(registered)
+  should.equal(first != second, True)
+}
+
+pub fn healed_partition_kill_both_leaves_none_alive_test() {
+  use outcome <- with_healed_conflict("heal kill_both", conflict.kill_both())
+  should.equal(outcome, #(False, False, False))
 }
