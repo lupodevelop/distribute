@@ -52,11 +52,10 @@ pub fn typed_name(
 /// Names registered via `register_global` are stored in Erlang's
 /// `:global` table. After a network partition heals, `:global` may
 /// discover the same name registered to different PIDs on each
-/// side. Its default conflict resolver (`random_notify_name/3`)
+/// side. Its default conflict resolver (`random_exit_name/3`)
 /// picks a winner and sends an **uncatchable**
-/// `exit(loser_pid, kill)` to the other PID. The library cannot
-/// trap this and there is no user hook to plug in: it is a
-/// property of `:global`, not of `distribute`.
+/// `exit(loser_pid, kill)` to the other PID. To choose
+/// the winner yourself, use `register_global_with_resolver`.
 ///
 /// Operational consequences:
 ///
@@ -343,7 +342,7 @@ pub fn register_global(
 /// `:global` invokes the resolver when the same name is claimed by
 /// two different PIDs (typically after a network partition heals).
 /// The default resolver behind `register_global/2`
-/// (`:global.random_notify_name/3`) picks a winner at random and
+/// (`:global.random_exit_name/3`) picks a winner at random and
 /// kills the loser. For workloads where one side should always win,
 /// a leader pinned to a specific node, a router whose state
 /// must survive on a primary, a singleton whose oldest instance is

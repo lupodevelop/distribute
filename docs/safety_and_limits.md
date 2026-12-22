@@ -246,7 +246,7 @@ more general "tie cleanup to any PID" pattern.
   to the other PID. The kill is by design uncatchable; the
   resolver decision is what callers can shape.
 
-  Default behaviour: `:global.random_notify_name/3` is a coin
+  Default behaviour: `:global.random_exit_name/3` is a coin
   flip. For workloads where the choice matters (a leader pinned
   to a specific node, a router whose state lives on a primary, a
   singleton whose oldest instance is authoritative) coin-flip

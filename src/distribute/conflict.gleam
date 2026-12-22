@@ -11,7 +11,7 @@
 //// `exit(loser, kill)` to one of the two PIDs, picked by a
 //// resolver function.
 ////
-//// The default resolver (`:global.random_notify_name/3`) is a coin
+//// The default resolver (`:global.random_exit_name/3`) is a coin
 //// flip. For workloads where the choice matters. A leader that
 //// must always sit on a specific node, a router whose state lives
 //// on a particular shard, a singleton whose oldest instance is
