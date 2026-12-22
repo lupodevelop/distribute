@@ -1,49 +1,24 @@
-%% Telemetry sink storage. Single ETS slot, lock-free read on the hot
-%% path, last-wins replacement on `install`. Default = absent slot ->
-%% `emit/1` is a constant-time no-op.
+%% Telemetry sink storage. Single `persistent_term` slot, lock-free read
+%% on the hot path, last-wins replacement on `install`. Default = absent
+%% slot -> `emit/1` is a constant-time no-op.
 %%
-%% ETS over `persistent_term`: a `persistent_term:put/2` triggers a
-%% global GC pass across every BEAM process. `install` is allowed to
-%% be called more than once (tests swap sinks between cases) so we
-%% cannot afford a global GC per install. ETS gives us O(1) read with
-%% `read_concurrency`, lock-free on hot SMP, and `insert` without GC.
+%% The slot has no owner process, so the sink stays installed whatever
+%% happens to its installer. The price is a global GC pass whenever an
+%% installed sink is replaced or removed: install once at boot.
 -module(telemetry_ffi).
 -export([install/1, reset/0, emit/1]).
 
--define(TABLE, distribute_telemetry_sink_table).
--define(KEY, sink).
-
-%% Lazy-init the ETS table. Race-safe: concurrent first callers
-%% either win the `ets:new` or catch the `badarg` and discover the
-%% existing table.
-ensure_table() ->
-    case ets:whereis(?TABLE) of
-        undefined ->
-            try
-                ets:new(?TABLE, [
-                    named_table, public, set, {read_concurrency, true}
-                ])
-            catch
-                error:badarg -> ?TABLE
-            end;
-        _ ->
-            ?TABLE
-    end.
+-define(KEY, distribute_telemetry_sink).
 
 install(Sink) when is_function(Sink, 1) ->
-    ensure_table(),
-    ets:insert(?TABLE, {?KEY, Sink}),
+    persistent_term:put(?KEY, Sink),
     nil.
 
 reset() ->
-    case ets:whereis(?TABLE) of
-        undefined -> nil;
-        _ ->
-            ets:delete(?TABLE, ?KEY),
-            nil
-    end.
+    persistent_term:erase(?KEY),
+    nil.
 
-%% Hot path: ETS lookup -> sink invocation. The sink is run inline
+%% Hot path: slot lookup -> sink invocation. The sink is run inline
 %% in the caller's process so a slow sink directly slows the emit
 %% point. Library callers that want async fan-out should make the
 %% sink itself send to a background process.
@@ -59,17 +34,12 @@ reset() ->
 %% the event tag (not the full event payload) to avoid leaking
 %% potentially sensitive `attempted_input` strings into shared logs.
 emit(Event) ->
-    case ets:whereis(?TABLE) of
+    case persistent_term:get(?KEY, undefined) of
         undefined ->
             nil;
-        _ ->
-            case ets:lookup(?TABLE, ?KEY) of
-                [{?KEY, Sink}] ->
-                    safe_invoke(Sink, Event),
-                    nil;
-                [] ->
-                    nil
-            end
+        Sink ->
+            safe_invoke(Sink, Event),
+            nil
     end.
 
 safe_invoke(Sink, Event) ->

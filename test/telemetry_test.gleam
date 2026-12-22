@@ -562,3 +562,25 @@ pub fn call_target_down_event_fires_test() {
   should.be_true(saw_target_down)
   telemetry.reset()
 }
+
+// ---------------------------------------------------------------------------
+// Sink lifetime
+// ---------------------------------------------------------------------------
+
+type ExitReason {
+  Normal
+  Kill
+}
+
+/// Runs in a fresh VM: in this one, an earlier test may already have
+/// initialised the sink storage from a longer-lived process.
+@external(erlang, "telemetry_test_ffi", "sink_outlives_installer")
+fn sink_outlives_installer(reason: ExitReason) -> Bool
+
+pub fn sink_survives_installer_normal_exit_test() {
+  should.be_true(sink_outlives_installer(Normal))
+}
+
+pub fn sink_survives_installer_kill_test() {
+  should.be_true(sink_outlives_installer(Kill))
+}

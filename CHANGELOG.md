@@ -29,6 +29,12 @@
 - Cover minimum and current toolchains in CI, update and pin the action
   revisions, and remove the unused Node.js setup step.
 
+### Changed
+
+- The telemetry sink now stays installed after the process that installed it
+  exits; it used to vanish and drop every later event (#22). Replacing an
+  installed sink triggers a global GC pass, so install it once at boot.
+
 ## v4.0.1 (2026-07-12)
 
 Bug fix only. No API changes, no wire-format changes. A 4.0.0 node

@@ -1,5 +1,6 @@
 -module(telemetry_test_ffi).
--export([spawn_short_lived/0, exit_self_shutdown/0,
+-export([sink_outlives_installer/1, emit_after_installer_exit/1,
+         spawn_short_lived/0, exit_self_shutdown/0,
          silence_logger/0, restore_logger/1]).
 
 %% Spawn a process that exits immediately after returning its Pid.
@@ -36,3 +37,22 @@ silence_logger() ->
 restore_logger(PrevLevel) ->
     logger:set_primary_config(level, PrevLevel),
     nil.
+
+sink_outlives_installer(Reason) ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        connection => standard_io, args => ["-pa" | code:get_path()]}),
+    try peer:call(Peer, ?MODULE, emit_after_installer_exit, [Reason])
+    after peer:stop(Peer)
+    end.
+
+%% Install the sink from a process that then ends with Reason, and report
+%% whether an event emitted afterwards still reaches it.
+emit_after_installer_exit(Reason) ->
+    Parent = self(),
+    {_, Monitor} = spawn_monitor(fun() ->
+        telemetry_ffi:install(fun(Event) -> Parent ! {event, Event}, nil end),
+        exit(self(), Reason)
+    end),
+    receive {'DOWN', Monitor, process, _, _} -> ok end,
+    telemetry_ffi:emit(call_target_down),
+    receive {event, call_target_down} -> true after 0 -> false end.
