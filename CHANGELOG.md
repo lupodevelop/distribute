@@ -8,6 +8,8 @@
 
 - `register_global_with_resolver` rejects invalid names with
   `InvalidArgument`, like `register_global`.
+- The `BitArray` encoder rejects values that are not a whole number of bytes
+  with `InvalidValue`. They used to be sent and then fail to decode.
 
 ### Fixed
 
