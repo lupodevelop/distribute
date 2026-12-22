@@ -2,6 +2,29 @@
 
 <!-- markdownlint-disable MD024 MD049 MD060 -->
 
+## v4.0.3 (2026-12-22)
+
+No public signature or wire-format changes. By Daniele (@lupodevelop).
+
+### Fixed
+
+- Accept timeouts above 2^32 - 1 ms (about 49 days) in `call`, `receive` and
+  `lookup_async`. They crashed the waiting process and are now capped at that
+  limit.
+
+### Changed
+
+- `cluster.health` uses `erpc` instead of its own ping processes. A node now
+  counts as reachable when it answers a remote call, not just a ping. The
+  8 second limit is unchanged. `health_proxy_shutdown_grace_ms` no longer has
+  any effect and is kept so existing configurations compile.
+
+### Documentation
+
+- Correct the claims about OOM protection, the default conflict resolver and
+  `keep_local`, and explain how to start a node with a read-only home
+  directory.
+
 ## v4.0.2 (2026-12-22)
 
 Bug fixes only. No public signature or wire-format changes: 4.0.1 and 4.0.2
