@@ -144,6 +144,10 @@ fn exit_shutdown(pid: process.Pid) -> Bool
 ///   bypassing DNS entirely.
 /// - In container deployments, ensure `/etc/hosts` resolves the
 ///   chosen host before `start_node` is called.
+/// - If the home directory is not writable, also set the cookie on the
+///   command line, for example `ERL_FLAGS="-setcookie <cookie>"`.
+///   Otherwise Erlang fails to create `~/.erlang.cookie` and the call
+///   returns `StartFailed`, even though a cookie was passed here.
 ///
 /// If you cannot accept a potentially long boot wait, supervise the
 /// boot itself: spawn a process that calls `start_node`, monitor
