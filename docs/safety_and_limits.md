@@ -40,7 +40,10 @@ In addition to payload and atom budget, you can tune these limits from
 
 - `max_decoded_list_elements` (default `10_000`): caps list frame size in
   decoders to mitigate CPU/heap amplification from tiny payloads with huge
-  declared counts.
+  declared counts. The cap applies to each list, not to the whole message:
+  with elements that take no bytes, such as `list(list(nil()))`, a few
+  kilobytes can still decode into hundreds of megabytes. Do not expose such
+  codecs to untrusted peers.
 - `isolated_proxy_shutdown_grace_ms` (default `5_000`): wait window for
   proxy DOWN in `call_isolated` timeout teardown.
 - `resource_owner_poll_ms` (default `5_000`): fallback liveness poll for
