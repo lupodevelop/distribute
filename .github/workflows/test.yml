@@ -43,7 +43,7 @@ jobs:
           version-type: strict
       - run: gleam deps download
       - if: matrix.checks
-        run: gleam format --check src test
+        run: gleam format --check src test dev
       - run: epmd -daemon
       - run: gleam test
       - if: matrix.checks
